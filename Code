@@ -1,7 +1,7 @@
 /*
 # ATM Banking Management System
 
-A console-based ATM and Banking Management System implemented in **C++** using procedural programming (no OOP). This project demonstrates file-based persistent storage, transaction logging, and complete CRUD operations for customer management.
+A console-based ATM and Banking Management System implemented in C++ using procedural programming (no OOP). This project demonstrates file-based persistent storage, transaction logging, and complete CRUD operations for customer management.
 
 ## Features
 - Customer management (Add, Edit, Delete, Search, List)
