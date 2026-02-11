@@ -1,0 +1,1135 @@
+/*
+# ATM Banking Management System
+
+A console-based ATM and Banking Management System implemented in **C++** using procedural programming (no OOP). This project demonstrates file-based persistent storage, transaction logging, and complete CRUD operations for customer management.
+
+## Features
+- Customer management (Add, Edit, Delete, Search, List)
+- Deposit & Withdrawal with password verification
+- Fund transfer between accounts with confirmation
+- Transaction history and receipt generation
+- Persistent data storage using file I/O
+- Basic password hashing for security
+- Bank-wide financial summary and statistics
+- Input validation and error handling
+
+## How to Compile & Run
+```bash
+g++ -o atm main.cpp
+./atm
+
+## Default Admin Credentials
+- **Username:** `admin`
+- **Password:** `adm123`
+
+## Technologies
+- C++ (Standard Library)
+- File I/O for data persistence
+
+## University Project
+Developed as a coursework project for Computer Programming.
+
+# Compiled binaries
+*.exe
+*.out
+*.o
+
+# Data files (runtime generated)
+customers.dat
+transactions.log
+
+# IDE files
+.vscode/
+.idea/
+*.sln
+*.vcxproj*
+
+ * ============================================================
+ *  ATM Banking Management System
+ *  Language : C++ (Procedural - No OOP)
+ *  Author   : [Amirreza Goleij]
+ *  Date     : 2026
+ *  UniGuilan CS Class of 2025 
+ * ============================================================
+ */
+
+#include <iostream>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <iomanip>
+#include <ctime>
+#include <sstream>
+#include <limits>
+#include <algorithm>
+
+using namespace std;
+
+// ======================== CONSTANTS ========================
+const string DATA_FILE        = "customers.dat";
+const string TRANSACTION_FILE = "transactions.log";
+const string ADMIN_USERNAME   = "admin";
+const string ADMIN_PASSWORD   = "adm123";
+const double MINIMUM_BALANCE  = 100000.0;
+const int    MAX_LOGIN_ATTEMPTS = 3;
+const string SEPARATOR_HEAVY = "========================================";
+const string SEPARATOR_LIGHT = "----------------------------------------";
+const string FILE_DELIMITER  = "|";
+
+// ======================== DATA STRUCTURES ========================
+struct Customer {
+    string firstName;
+    string lastName;
+    string nationalID;
+    string accountNumber;
+    double balance;
+    string password;
+    bool   isActive;
+};
+
+struct Transaction {
+    string dateTime;
+    string type;        // DEPOSIT, WITHDRAW, TRANSFER_OUT, TRANSFER_IN
+    string accountNumber;
+    string targetAccount; // for transfers
+    double amount;
+    double balanceAfter;
+};
+
+// ======================== GLOBAL DATA ========================
+vector<Customer>    customers;
+vector<Transaction> transactions;
+
+// ======================== UTILITY FUNCTIONS ========================
+
+string getCurrentDateTime() {
+    time_t now = time(0);
+    struct tm* timeInfo = localtime(&now);
+    char buffer[80];
+    strftime(buffer, sizeof(buffer), "%Y/%m/%d %H:%M:%S", timeInfo);
+    return string(buffer);
+}
+
+string generateReceiptID() {
+    time_t now = time(0);
+    stringstream ss;
+    ss << "RCP" << now;
+    return ss.str();
+}
+
+// Simple hash for password 
+unsigned long simpleHash(const string& str) {
+    unsigned long hash = 5381;
+    for (size_t i = 0; i < str.size(); i++) {
+        hash = ((hash << 5) + hash) + str[i];
+    }
+    return hash;
+}
+
+string hashPassword(const string& password) {
+    unsigned long h = simpleHash(password);
+    stringstream ss;
+    ss << h;
+    return ss.str();
+}
+
+void clearInputStream() {
+    cin.clear();
+    cin.ignore(numeric_limits<streamsize>::max(), '\n');
+}
+
+int getValidInteger(const string& prompt) {
+    int value;
+    while (true) {
+        cout << prompt;
+        if (cin >> value) {
+            return value;
+        }
+        cout << "  [!] Invalid input. Please enter a number." << endl;
+        clearInputStream();
+    }
+}
+
+double getValidDouble(const string& prompt) {
+    double value;
+    while (true) {
+        cout << prompt;
+        if (cin >> value && value >= 0) {
+            return value;
+        }
+        cout << "  [!] Invalid input. Please enter a valid amount." << endl;
+        clearInputStream();
+    }
+}
+
+string getValidString(const string& prompt) {
+    string value;
+    cout << prompt;
+    cin >> value;
+    return value;
+}
+
+char getValidChar(const string& prompt) {
+    char value;
+    cout << prompt;
+    cin >> value;
+    return value;
+}
+
+void printHeader(const string& title) {
+    cout << endl;
+    cout << SEPARATOR_HEAVY << endl;
+    cout << "  " << title << endl;
+    cout << SEPARATOR_HEAVY << endl;
+}
+
+void printSubHeader(const string& title) {
+    cout << endl;
+    cout << SEPARATOR_LIGHT << endl;
+    cout << "  " << title << endl;
+    cout << SEPARATOR_LIGHT << endl;
+}
+
+void pressEnterToContinue() {
+    cout << endl << "  Press Enter to continue...";
+    clearInputStream();
+    cin.get();
+}
+
+// ======================== FILE I/O ========================
+
+void saveCustomersToFile() {
+    ofstream file(DATA_FILE.c_str());
+    if (!file.is_open()) {
+        cout << "  [!] Error: Could not save data to file." << endl;
+        return;
+    }
+
+    for (size_t i = 0; i < customers.size(); i++) {
+        file << customers[i].firstName     << FILE_DELIMITER
+             << customers[i].lastName      << FILE_DELIMITER
+             << customers[i].nationalID    << FILE_DELIMITER
+             << customers[i].accountNumber << FILE_DELIMITER
+             << fixed << setprecision(0) << customers[i].balance << FILE_DELIMITER
+             << customers[i].password      << FILE_DELIMITER
+             << customers[i].isActive      << endl;
+    }
+
+    file.close();
+}
+
+void loadCustomersFromFile() {
+    ifstream file(DATA_FILE.c_str());
+    if (!file.is_open()) {
+        return; // File doesn't exist yet, no data to load
+    }
+
+    customers.clear();
+    string line;
+
+    while (getline(file, line)) {
+        if (line.empty()) continue;
+
+        Customer c;
+        stringstream ss(line);
+        string token;
+        vector<string> tokens;
+
+        while (getline(ss, token, '|')) {
+            tokens.push_back(token);
+        }
+
+        if (tokens.size() >= 7) {
+            c.firstName     = tokens[0];
+            c.lastName      = tokens[1];
+            c.nationalID    = tokens[2];
+            c.accountNumber = tokens[3];
+
+            stringstream balSS(tokens[4]);
+            balSS >> c.balance;
+
+            c.password = tokens[5];
+
+            stringstream actSS(tokens[6]);
+            int active;
+            actSS >> active;
+            c.isActive = (active == 1);
+
+            customers.push_back(c);
+        }
+    }
+
+    file.close();
+}
+
+void logTransaction(const Transaction& t) {
+    ofstream file(TRANSACTION_FILE.c_str(), ios::app);
+    if (!file.is_open()) {
+        cout << "  [!] Warning: Could not log transaction." << endl;
+        return;
+    }
+
+    file << t.dateTime       << FILE_DELIMITER
+         << t.type           << FILE_DELIMITER
+         << t.accountNumber  << FILE_DELIMITER
+         << t.targetAccount  << FILE_DELIMITER
+         << fixed << setprecision(0) << t.amount << FILE_DELIMITER
+         << fixed << setprecision(0) << t.balanceAfter << endl;
+
+    file.close();
+}
+
+void loadTransactionsFromFile() {
+    ifstream file(TRANSACTION_FILE.c_str());
+    if (!file.is_open()) return;
+
+    transactions.clear();
+    string line;
+
+    while (getline(file, line)) {
+        if (line.empty()) continue;
+
+        Transaction t;
+        stringstream ss(line);
+        string token;
+        vector<string> tokens;
+
+        while (getline(ss, token, '|')) {
+            tokens.push_back(token);
+        }
+
+        if (tokens.size() >= 6) {
+            t.dateTime      = tokens[0];
+            t.type          = tokens[1];
+            t.accountNumber = tokens[2];
+            t.targetAccount = tokens[3];
+
+            stringstream amtSS(tokens[4]);
+            amtSS >> t.amount;
+
+            stringstream balSS(tokens[5]);
+            balSS >> t.balanceAfter;
+
+            transactions.push_back(t);
+        }
+    }
+
+    file.close();
+}
+
+// ======================== SEARCH FUNCTIONS ========================
+
+int findCustomerByAccount(const string& acc) {
+    for (size_t i = 0; i < customers.size(); i++) {
+        if (customers[i].accountNumber == acc && customers[i].isActive) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+int findCustomerByNationalID(const string& nid) {
+    for (size_t i = 0; i < customers.size(); i++) {
+        if (customers[i].nationalID == nid && customers[i].isActive) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+bool isAccountNumberUnique(const string& acc) {
+    for (size_t i = 0; i < customers.size(); i++) {
+        if (customers[i].accountNumber == acc) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isNationalIDUnique(const string& nid) {
+    for (size_t i = 0; i < customers.size(); i++) {
+        if (customers[i].nationalID == nid && customers[i].isActive) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ======================== DISPLAY FUNCTIONS ========================
+
+void displayCustomerInfo(const Customer& c) {
+    cout << endl;
+    cout << "  +-----------------------------------+" << endl;
+    cout << "  | First Name     : " << left << setw(17) << c.firstName     << "|" << endl;
+    cout << "  | Last Name      : " << left << setw(17) << c.lastName      << "|" << endl;
+    cout << "  | National ID    : " << left << setw(17) << c.nationalID    << "|" << endl;
+    cout << "  | Account Number : " << left << setw(17) << c.accountNumber << "|" << endl;
+    cout << "  | Balance        : " << left << setw(11) << fixed << setprecision(0) << c.balance << " Rials" << "|" << endl;
+    cout << "  | Status         : " << left << setw(17) << (c.isActive ? "Active" : "Inactive") << "|" << endl;
+    cout << "  +-----------------------------------+" << endl;
+}
+
+void printReceipt(const string& type, const string& account, double amount, double balanceAfter) {
+    string receiptID = generateReceiptID();
+    string dateTime  = getCurrentDateTime();
+
+    cout << endl;
+    cout << "  ╔═══════════════════════════════════╗" << endl;
+    cout << "  ║       TRANSACTION RECEIPT          ║" << endl;
+    cout << "  ╠═══════════════════════════════════╣" << endl;
+    cout << "  ║ Receipt  : " << left << setw(23) << receiptID    << "║" << endl;
+    cout << "  ║ Date     : " << left << setw(23) << dateTime     << "║" << endl;
+    cout << "  ║ Type     : " << left << setw(23) << type         << "║" << endl;
+    cout << "  ║ Account  : " << left << setw(23) << account      << "║" << endl;
+    cout << "  ║ Amount   : " << left << setw(17) << fixed << setprecision(0) << amount << " Rials" << "║" << endl;
+    cout << "  ║ Balance  : " << left << setw(17) << fixed << setprecision(0) << balanceAfter << " Rials" << "║" << endl;
+    cout << "  ╚═══════════════════════════════════╝" << endl;
+}
+
+// ======================== CORE FUNCTIONS ========================
+
+void addCustomer() {
+    printSubHeader("Add New Customer");
+
+    Customer c;
+    c.isActive = true;
+
+    c.firstName = getValidString("  Enter First Name     : ");
+    c.lastName  = getValidString("  Enter Last Name      : ");
+
+    // Validate National ID
+    while (true) {
+        c.nationalID = getValidString("  Enter National ID    : ");
+        if (c.nationalID.length() < 3) {
+            cout << "  [!] National ID is too short." << endl;
+            continue;
+        }
+        if (!isNationalIDUnique(c.nationalID)) {
+            cout << "  [!] This National ID already exists in the system." << endl;
+            continue;
+        }
+        break;
+    }
+
+    // Validate Account Number
+    while (true) {
+        c.accountNumber = getValidString("  Enter Account Number : ");
+        if (c.accountNumber.length() < 4) {
+            cout << "  [!] Account number must be at least 4 characters." << endl;
+            continue;
+        }
+        if (!isAccountNumberUnique(c.accountNumber)) {
+            cout << "  [!] This account number already exists." << endl;
+            continue;
+        }
+        break;
+    }
+
+    // Validate Initial Balance
+    while (true) {
+        c.balance = getValidDouble("  Enter Initial Balance: ");
+        if (c.balance < MINIMUM_BALANCE) {
+            cout << "  [!] Initial balance must be at least "
+                 << fixed << setprecision(0) << MINIMUM_BALANCE << " Rials." << endl;
+            continue;
+        }
+        break;
+    }
+
+    // Password
+    string pass;
+    while (true) {
+        pass = getValidString("  Enter Password       : ");
+        if (pass.length() < 4) {
+            cout << "  [!] Password must be at least 4 characters." << endl;
+            continue;
+        }
+        string confirmPass = getValidString("  Confirm Password     : ");
+        if (pass != confirmPass) {
+            cout << "  [!] Passwords do not match. Try again." << endl;
+            continue;
+        }
+        break;
+    }
+    c.password = hashPassword(pass);
+
+    customers.push_back(c);
+    saveCustomersToFile();
+
+    cout << endl;
+    cout << "  [+] Customer added successfully!" << endl;
+    displayCustomerInfo(c);
+}
+
+void editCustomer() {
+    printSubHeader("Edit Customer Information");
+
+    string acc = getValidString("  Enter Account Number: ");
+    int index = findCustomerByAccount(acc);
+
+    if (index == -1) {
+        cout << "  [!] Customer not found." << endl;
+        return;
+    }
+
+    displayCustomerInfo(customers[index]);
+
+    cout << endl;
+    cout << "  1. Edit First Name" << endl;
+    cout << "  2. Edit Last Name" << endl;
+    cout << "  3. Edit Password" << endl;
+    cout << "  4. Edit National ID" << endl;
+    cout << "  0. Cancel" << endl;
+
+    int ch = getValidInteger("  Choose option: ");
+
+    switch (ch) {
+        case 1:
+            customers[index].firstName = getValidString("  New First Name: ");
+            cout << "  [+] First name updated." << endl;
+            break;
+        case 2:
+            customers[index].lastName = getValidString("  New Last Name: ");
+            cout << "  [+] Last name updated." << endl;
+            break;
+        case 3: {
+            string oldPass = getValidString("  Enter current password: ");
+            if (hashPassword(oldPass) != customers[index].password) {
+                cout << "  [!] Incorrect password." << endl;
+                return;
+            }
+            string newPass;
+            while (true) {
+                newPass = getValidString("  Enter new password: ");
+                if (newPass.length() < 4) {
+                    cout << "  [!] Password must be at least 4 characters." << endl;
+                    continue;
+                }
+                string confirm = getValidString("  Confirm new password: ");
+                if (newPass != confirm) {
+                    cout << "  [!] Passwords do not match." << endl;
+                    continue;
+                }
+                break;
+            }
+            customers[index].password = hashPassword(newPass);
+            cout << "  [+] Password updated." << endl;
+            break;
+        }
+        case 4: {
+            string newNID;
+            while (true) {
+                newNID = getValidString("  New National ID: ");
+                bool unique = true;
+                for (size_t i = 0; i < customers.size(); i++) {
+                    if ((int)i != index && customers[i].nationalID == newNID && customers[i].isActive) {
+                        unique = false;
+                        break;
+                    }
+                }
+                if (!unique) {
+                    cout << "  [!] This National ID already exists." << endl;
+                    continue;
+                }
+                break;
+            }
+            customers[index].nationalID = newNID;
+            cout << "  [+] National ID updated." << endl;
+            break;
+        }
+        case 0:
+            cout << "  Cancelled." << endl;
+            return;
+        default:
+            cout << "  [!] Invalid option." << endl;
+            return;
+    }
+
+    saveCustomersToFile();
+}
+
+void deleteCustomer() {
+    printSubHeader("Delete Customer");
+
+    string acc = getValidString("  Enter Account Number: ");
+    int index = findCustomerByAccount(acc);
+
+    if (index == -1) {
+        cout << "  [!] Customer not found." << endl;
+        return;
+    }
+
+    displayCustomerInfo(customers[index]);
+
+    char confirm = getValidChar("  Are you sure you want to delete? (y/n): ");
+
+    if (confirm == 'y' || confirm == 'Y') {
+        // Soft delete - mark as inactive
+        customers[index].isActive = false;
+        saveCustomersToFile();
+        cout << "  [+] Customer deactivated successfully." << endl;
+    } else {
+        cout << "  Operation cancelled." << endl;
+    }
+}
+
+void searchCustomer() {
+    printSubHeader("Search Customer");
+
+    cout << "  1. Search by Account Number" << endl;
+    cout << "  2. Search by National ID" << endl;
+    cout << "  3. Search by Last Name" << endl;
+    cout << "  0. Cancel" << endl;
+
+    int ch = getValidInteger("  Choose option: ");
+    bool found = false;
+
+    switch (ch) {
+        case 1: {
+            string acc = getValidString("  Enter Account Number: ");
+            int i = findCustomerByAccount(acc);
+            if (i != -1) {
+                displayCustomerInfo(customers[i]);
+                found = true;
+            }
+            break;
+        }
+        case 2: {
+            string nid = getValidString("  Enter National ID: ");
+            for (size_t i = 0; i < customers.size(); i++) {
+                if (customers[i].nationalID == nid && customers[i].isActive) {
+                    displayCustomerInfo(customers[i]);
+                    found = true;
+                }
+            }
+            break;
+        }
+        case 3: {
+            string lname = getValidString("  Enter Last Name: ");
+            // Case-insensitive search
+            string lnameLower = lname;
+            transform(lnameLower.begin(), lnameLower.end(), lnameLower.begin(), ::tolower);
+
+            for (size_t i = 0; i < customers.size(); i++) {
+                string custLower = customers[i].lastName;
+                transform(custLower.begin(), custLower.end(), custLower.begin(), ::tolower);
+
+                if (custLower == lnameLower && customers[i].isActive) {
+                    displayCustomerInfo(customers[i]);
+                    found = true;
+                }
+            }
+            break;
+        }
+        case 0:
+            return;
+        default:
+            cout << "  [!] Invalid option." << endl;
+            return;
+    }
+
+    if (!found) {
+        cout << "  [!] No customer found." << endl;
+    }
+}
+
+void listAllCustomers() {
+    printSubHeader("All Customers List");
+
+    int activeCount = 0;
+    for (size_t i = 0; i < customers.size(); i++) {
+        if (customers[i].isActive) {
+            activeCount++;
+        }
+    }
+
+    if (activeCount == 0) {
+        cout << "  No active customers in the system." << endl;
+        return;
+    }
+
+    cout << endl;
+    cout << "  " << left
+         << setw(5)  << "No."
+         << setw(15) << "First Name"
+         << setw(15) << "Last Name"
+         << setw(15) << "National ID"
+         << setw(15) << "Account No."
+         << setw(18) << "Balance (Rials)"
+         << endl;
+    cout << "  " << string(83, '-') << endl;
+
+    int num = 1;
+    for (size_t i = 0; i < customers.size(); i++) {
+        if (customers[i].isActive) {
+            cout << "  " << left
+                 << setw(5)  << num++
+                 << setw(15) << customers[i].firstName
+                 << setw(15) << customers[i].lastName
+                 << setw(15) << customers[i].nationalID
+                 << setw(15) << customers[i].accountNumber
+                 << setw(18) << fixed << setprecision(0) << customers[i].balance
+                 << endl;
+        }
+    }
+
+    cout << endl;
+    cout << "  Total active customers: " << activeCount << endl;
+}
+
+void deposit() {
+    printSubHeader("Deposit Money");
+
+    string acc = getValidString("  Enter Account Number: ");
+    int index = findCustomerByAccount(acc);
+
+    if (index == -1) {
+        cout << "  [!] Account not found." << endl;
+        return;
+    }
+
+    cout << "  Account holder: " << customers[index].firstName
+         << " " << customers[index].lastName << endl;
+    cout << "  Current balance: " << fixed << setprecision(0)
+         << customers[index].balance << " Rials" << endl;
+
+    double amount = getValidDouble("  Enter deposit amount: ");
+
+    if (amount <= 0) {
+        cout << "  [!] Amount must be positive." << endl;
+        return;
+    }
+
+    customers[index].balance += amount;
+    saveCustomersToFile();
+
+    // Log transaction
+    Transaction t;
+    t.dateTime      = getCurrentDateTime();
+    t.type          = "DEPOSIT";
+    t.accountNumber = acc;
+    t.targetAccount = "-";
+    t.amount        = amount;
+    t.balanceAfter  = customers[index].balance;
+    logTransaction(t);
+
+    printReceipt("DEPOSIT", acc, amount, customers[index].balance);
+}
+
+void withdraw() {
+    printSubHeader("Withdraw Money");
+
+    string acc = getValidString("  Enter Account Number: ");
+    int index = findCustomerByAccount(acc);
+
+    if (index == -1) {
+        cout << "  [!] Account not found." << endl;
+        return;
+    }
+
+    // Password verification for withdrawal
+    string pass = getValidString("  Enter account password: ");
+    if (hashPassword(pass) != customers[index].password) {
+        cout << "  [!] Incorrect password. Access denied." << endl;
+        return;
+    }
+
+    cout << "  Account holder: " << customers[index].firstName
+         << " " << customers[index].lastName << endl;
+    cout << "  Current balance: " << fixed << setprecision(0)
+         << customers[index].balance << " Rials" << endl;
+    cout << "  Maximum withdrawable: " << fixed << setprecision(0)
+         << (customers[index].balance - MINIMUM_BALANCE) << " Rials" << endl;
+
+    double amount = getValidDouble("  Enter withdrawal amount: ");
+
+    if (amount <= 0) {
+        cout << "  [!] Amount must be positive." << endl;
+        return;
+    }
+
+    if (customers[index].balance - amount < MINIMUM_BALANCE) {
+        cout << "  [!] Insufficient funds. Balance cannot go below "
+             << fixed << setprecision(0) << MINIMUM_BALANCE << " Rials." << endl;
+        return;
+    }
+
+    customers[index].balance -= amount;
+    saveCustomersToFile();
+
+    // Log transaction
+    Transaction t;
+    t.dateTime      = getCurrentDateTime();
+    t.type          = "WITHDRAW";
+    t.accountNumber = acc;
+    t.targetAccount = "-";
+    t.amount        = amount;
+    t.balanceAfter  = customers[index].balance;
+    logTransaction(t);
+
+    printReceipt("WITHDRAW", acc, amount, customers[index].balance);
+}
+
+void transferMoney() {
+    printSubHeader("Transfer Money");
+
+    string fromAcc = getValidString("  From Account Number: ");
+    int fromIndex = findCustomerByAccount(fromAcc);
+
+    if (fromIndex == -1) {
+        cout << "  [!] Source account not found." << endl;
+        return;
+    }
+
+    // Password verification
+    string pass = getValidString("  Enter source account password: ");
+    if (hashPassword(pass) != customers[fromIndex].password) {
+        cout << "  [!] Incorrect password. Access denied." << endl;
+        return;
+    }
+
+    string toAcc = getValidString("  To Account Number  : ");
+    int toIndex = findCustomerByAccount(toAcc);
+
+    if (toIndex == -1) {
+        cout << "  [!] Destination account not found." << endl;
+        return;
+    }
+
+    if (fromAcc == toAcc) {
+        cout << "  [!] Cannot transfer to the same account." << endl;
+        return;
+    }
+
+    cout << endl;
+    cout << "  From : " << customers[fromIndex].firstName << " " << customers[fromIndex].lastName << endl;
+    cout << "  To   : " << customers[toIndex].firstName << " " << customers[toIndex].lastName << endl;
+    cout << "  Available balance: " << fixed << setprecision(0)
+         << (customers[fromIndex].balance - MINIMUM_BALANCE) << " Rials" << endl;
+
+    double amount = getValidDouble("  Enter transfer amount: ");
+
+    if (amount <= 0) {
+        cout << "  [!] Amount must be positive." << endl;
+        return;
+    }
+
+    if (customers[fromIndex].balance - amount < MINIMUM_BALANCE) {
+        cout << "  [!] Insufficient funds in source account." << endl;
+        return;
+    }
+
+    // Confirmation
+    cout << endl;
+    cout << "  Transfer " << fixed << setprecision(0) << amount << " Rials" << endl;
+    cout << "  From: " << fromAcc << " (" << customers[fromIndex].lastName << ")" << endl;
+    cout << "  To  : " << toAcc   << " (" << customers[toIndex].lastName   << ")" << endl;
+    char confirm = getValidChar("  Confirm? (y/n): ");
+
+    if (confirm != 'y' && confirm != 'Y') {
+        cout << "  Transfer cancelled." << endl;
+        return;
+    }
+
+    customers[fromIndex].balance -= amount;
+    customers[toIndex].balance   += amount;
+    saveCustomersToFile();
+
+    // Log transactions
+    Transaction t1;
+    t1.dateTime      = getCurrentDateTime();
+    t1.type          = "TRANSFER_OUT";
+    t1.accountNumber = fromAcc;
+    t1.targetAccount = toAcc;
+    t1.amount        = amount;
+    t1.balanceAfter  = customers[fromIndex].balance;
+    logTransaction(t1);
+
+    Transaction t2;
+    t2.dateTime      = getCurrentDateTime();
+    t2.type          = "TRANSFER_IN";
+    t2.accountNumber = toAcc;
+    t2.targetAccount = fromAcc;
+    t2.amount        = amount;
+    t2.balanceAfter  = customers[toIndex].balance;
+    logTransaction(t2);
+
+    cout << endl;
+    cout << "  [+] Transfer completed successfully!" << endl;
+    printReceipt("TRANSFER", fromAcc, amount, customers[fromIndex].balance);
+}
+
+void viewTransactionHistory() {
+    printSubHeader("Transaction History");
+
+    string acc = getValidString("  Enter Account Number: ");
+    int index = findCustomerByAccount(acc);
+
+    if (index == -1) {
+        cout << "  [!] Account not found." << endl;
+        return;
+    }
+
+    cout << "  Account: " << customers[index].firstName << " "
+         << customers[index].lastName << " (" << acc << ")" << endl;
+
+    // Reload transactions from file
+    loadTransactionsFromFile();
+
+    // Filter transactions for this account
+    vector<Transaction> accountTrans;
+    for (size_t i = 0; i < transactions.size(); i++) {
+        if (transactions[i].accountNumber == acc) {
+            accountTrans.push_back(transactions[i]);
+        }
+    }
+
+    if (accountTrans.empty()) {
+        cout << "  No transactions found for this account." << endl;
+        return;
+    }
+
+    cout << endl;
+    cout << "  " << left
+         << setw(22) << "Date/Time"
+         << setw(16) << "Type"
+         << setw(15) << "Amount"
+         << setw(15) << "Balance"
+         << setw(15) << "Related Acc"
+         << endl;
+    cout << "  " << string(83, '-') << endl;
+
+    for (size_t i = 0; i < accountTrans.size(); i++) {
+        cout << "  " << left
+             << setw(22) << accountTrans[i].dateTime
+             << setw(16) << accountTrans[i].type
+             << setw(15) << fixed << setprecision(0) << accountTrans[i].amount
+             << setw(15) << fixed << setprecision(0) << accountTrans[i].balanceAfter
+             << setw(15) << accountTrans[i].targetAccount
+             << endl;
+    }
+
+    cout << endl;
+    cout << "  Total transactions: " << accountTrans.size() << endl;
+}
+
+void viewTotalBankBalance() {
+    printSubHeader("Bank Financial Summary");
+
+    double totalBalance  = 0;
+    int    activeCount   = 0;
+    double maxBalance    = 0;
+    double minBalance    = -1;
+    string richestAcc    = "";
+    string poorestAcc    = "";
+
+    for (size_t i = 0; i < customers.size(); i++) {
+        if (customers[i].isActive) {
+            activeCount++;
+            totalBalance += customers[i].balance;
+
+            if (customers[i].balance > maxBalance) {
+                maxBalance = customers[i].balance;
+                richestAcc = customers[i].accountNumber;
+            }
+            if (minBalance < 0 || customers[i].balance < minBalance) {
+                minBalance = customers[i].balance;
+                poorestAcc = customers[i].accountNumber;
+            }
+        }
+    }
+
+    cout << endl;
+    cout << "  Total active customers : " << activeCount << endl;
+    cout << "  Total bank balance     : " << fixed << setprecision(0) << totalBalance << " Rials" << endl;
+
+    if (activeCount > 0) {
+        cout << "  Average balance        : " << fixed << setprecision(0) << (totalBalance / activeCount) << " Rials" << endl;
+        cout << "  Highest balance account: " << richestAcc << " (" << fixed << setprecision(0) << maxBalance << " Rials)" << endl;
+        cout << "  Lowest balance account : " << poorestAcc << " (" << fixed << setprecision(0) << minBalance << " Rials)" << endl;
+    }
+}
+
+void changePassword() {
+    printSubHeader("Change Account Password");
+
+    string acc = getValidString("  Enter Account Number: ");
+    int index = findCustomerByAccount(acc);
+
+    if (index == -1) {
+        cout << "  [!] Account not found." << endl;
+        return;
+    }
+
+    cout << "  Account holder: " << customers[index].firstName
+         << " " << customers[index].lastName << endl;
+
+    string oldPass = getValidString("  Enter current password: ");
+    if (hashPassword(oldPass) != customers[index].password) {
+        cout << "  [!] Incorrect password." << endl;
+        return;
+    }
+
+    string newPass;
+    while (true) {
+        newPass = getValidString("  Enter new password (min 4 chars): ");
+        if (newPass.length() < 4) {
+            cout << "  [!] Password too short." << endl;
+            continue;
+        }
+        if (newPass == oldPass) {
+            cout << "  [!] New password must be different from the current one." << endl;
+            continue;
+        }
+        string confirm = getValidString("  Confirm new password: ");
+        if (newPass != confirm) {
+            cout << "  [!] Passwords do not match." << endl;
+            continue;
+        }
+        break;
+    }
+
+    customers[index].password = hashPassword(newPass);
+    saveCustomersToFile();
+
+    cout << "  [+] Password changed successfully." << endl;
+}
+
+void changeAdminCredentials(string& adminUser, string& adminPass) {
+    printSubHeader("Change Admin Credentials");
+
+    string currentPass = getValidString("  Enter current admin password: ");
+    if (currentPass != adminPass) {
+        cout << "  [!] Incorrect password." << endl;
+        return;
+    }
+
+    cout << "  1. Change Username" << endl;
+    cout << "  2. Change Password" << endl;
+    cout << "  3. Change Both" << endl;
+
+    int ch = getValidInteger("  Choose: ");
+
+    if (ch == 1 || ch == 3) {
+        adminUser = getValidString("  New admin username: ");
+        cout << "  [+] Username updated." << endl;
+    }
+    if (ch == 2 || ch == 3) {
+        string newPass;
+        while (true) {
+            newPass = getValidString("  New admin password: ");
+            string confirm = getValidString("  Confirm password: ");
+            if (newPass != confirm) {
+                cout << "  [!] Passwords do not match." << endl;
+                continue;
+            }
+            break;
+        }
+        adminPass = newPass;
+        cout << "  [+] Password updated." << endl;
+    }
+}
+
+// ======================== MENU ========================
+
+void showMainMenu() {
+    cout << endl;
+    cout << SEPARATOR_HEAVY << endl;
+    cout << "       ATM BANKING MANAGEMENT SYSTEM    " << endl;
+    cout << SEPARATOR_HEAVY << endl;
+    cout << "  1.  Add New Customer" << endl;
+    cout << "  2.  Edit Customer" << endl;
+    cout << "  3.  Delete Customer" << endl;
+    cout << "  4.  Search Customer" << endl;
+    cout << "  5.  List All Customers" << endl;
+    cout << "  6.  Deposit Money" << endl;
+    cout << "  7.  Withdraw Money" << endl;
+    cout << "  8.  Transfer Money" << endl;
+    cout << "  9.  Transaction History" << endl;
+    cout << "  10. Bank Financial Summary" << endl;
+    cout << "  11. Change Customer Password" << endl;
+    cout << "  12. Change Admin Credentials" << endl;
+    cout << "  0.  Logout & Exit" << endl;
+    cout << SEPARATOR_HEAVY << endl;
+}
+
+// ======================== MAIN ========================
+
+int main() {
+    // Load existing data
+    loadCustomersFromFile();
+    loadTransactionsFromFile();
+
+    string currentAdminUser = ADMIN_USERNAME;
+    string currentAdminPass = ADMIN_PASSWORD;
+
+    printHeader("WELCOME TO ATM BANKING MANAGEMENT SYSTEM");
+    cout << "  Date: " << getCurrentDateTime() << endl;
+    cout << endl;
+
+    // Login
+    string user, pass;
+    int attempts = MAX_LOGIN_ATTEMPTS;
+
+    while (attempts > 0) {
+        user = getValidString("  Username: ");
+        pass = getValidString("  Password: ");
+
+        if (user == currentAdminUser && pass == currentAdminPass) {
+            cout << endl;
+            cout << "  [+] Login successful! Welcome, Admin." << endl;
+            break;
+        } else {
+            attempts--;
+            cout << "  [!] Invalid credentials. Attempts remaining: " << attempts << endl;
+            if (attempts == 0) {
+                cout << "  [!] Account locked. Too many failed attempts." << endl;
+                cout << "  Exiting program..." << endl;
+                return 1;
+            }
+        }
+    }
+
+    // Main loop
+    int choice;
+    bool running = true;
+
+    while (running) {
+        showMainMenu();
+        choice = getValidInteger("  Enter your choice: ");
+
+        switch (choice) {
+            case 1:  addCustomer();                                  break;
+            case 2:  editCustomer();                                 break;
+            case 3:  deleteCustomer();                               break;
+            case 4:  searchCustomer();                               break;
+            case 5:  listAllCustomers();                             break;
+            case 6:  deposit();                                      break;
+            case 7:  withdraw();                                     break;
+            case 8:  transferMoney();                                break;
+            case 9:  viewTransactionHistory();                       break;
+            case 10: viewTotalBankBalance();                         break;
+            case 11: changePassword();                               break;
+            case 12: changeAdminCredentials(currentAdminUser, currentAdminPass); break;
+            case 0:
+                saveCustomersToFile();
+                cout << endl;
+                cout << "  Saving data..." << endl;
+                cout << "  Logging out... Goodbye!" << endl;
+                cout << SEPARATOR_HEAVY << endl;
+                running = false;
+                break;
+            default:
+                cout << "  [!] Invalid choice. Please try again." << endl;
+                break;
+        }
+
+        if (running) {
+            pressEnterToContinue();
+        }
+    }
+
+    return 0;
+}
+
+*/
